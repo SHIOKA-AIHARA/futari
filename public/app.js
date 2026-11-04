@@ -150,16 +150,26 @@ function rangeText(p){
   return mdw(s) + (p.slots.length ? ' ' + slotText(p) : '');
 }
 function planWarn(p){
-  const need = p.slots.slice();
-  if (p.nights > 0) need.push('tomari');
   const out = [];
   for (const w of WHO){
+    const miss = [];
     const v = state.avail[p.date + '_' + w];
-    if (!v) continue;
-    const miss = need.filter((s) => !v[s]).map((s) => SLOT_L[s]);
+    if (v) p.slots.forEach((s) => { if (!v[s]) miss.push(SLOT_L[s]); });
+    // 泊まりは1泊ずつ確認する（2泊以上のときは日付つき）
+    for (let i = 0; i < p.nights; i++){
+      const day = addDays(parseKey(p.date), i);
+      const a = state.avail[keyOf(day) + '_' + w];
+      if (a && !a.tomari) miss.push(p.nights > 1 ? md(day) + 'の泊まり' : '泊まり');
+    }
     if (miss.length) out.push(NAME[w] + 'の' + miss.join('・'));
   }
   return out.length ? '都合が変わったかも：' + out.join('、') + 'が空いてないみたい' : '';
+}
+// その日からふたりとも続けて泊まれる泊数
+function stayRun(date){
+  let n = 0;
+  while (n < 7 && isMatch(keyOf(addDays(parseKey(date), n)), 'tomari')) n++;
+  return n;
 }
 function rotFor(id){ let h = 0; for (let i = 0; i < id.length; i++) h = (h * 31 + id.charCodeAt(i)) | 0; return ((Math.abs(h) % 9) - 4) * 0.45; }
 function newId(){ return 'p' + Date.now().toString(36) + Math.random().toString(36).slice(2, 7); }
@@ -385,7 +395,10 @@ function stickerHTML(x){
     // お泊まりの翌日以降：ごはんなどを2回するように見えないよう「お泊まり明け／お泊まり中」と出す
     const last = x.i === p.nights;
     const sub = last ? md(parseKey(p.date)) + 'の' + planTitle(p) + 'から' : planTitle(p) + '・' + (x.i + 1) + '日目';
-    return '<div class="cont" style="--r:' + (r * 0.6) + 'deg">' + MOON + '<span>' + (last ? 'お泊まり明け' : 'お泊まり中') + '</span><small>' + esc(sub) + '</small></div>';
+    const inner = MOON + '<span>' + (last ? 'お泊まり明け' : 'お泊まり中') + '</span><small>' + esc(sub) + '</small>';
+    return (state.who)
+      ? '<button type="button" class="cont" data-act="goto" data-id="' + id + '" style="--r:' + (r * 0.6) + 'deg" aria-label="' + esc(planTitle(p) + 'のシールをひらく') + '">' + inner + '</button>'
+      : '<div class="cont" style="--r:' + (r * 0.6) + 'deg">' + inner + '</div>';
   }
   const open = state.open === id, ask = state.ask === id;
   const warn = planWarn(p);
@@ -427,6 +440,11 @@ function dayHTML(d, idx){
     (k === TODAY_K ? '<span class="today-tag">きょう</span>' : '') + memoBtn(k, d) + '</div>';
   h += '<div class="slots">' + SLOTS.map((sl) => slotHTML(k, d, sl)).join('') + '</div>';
   let under = notesHTML(k) + plans.map((x) => stickerHTML(x)).join('');
+  const ending = plans.find((x) => x.i > 0 && x.i === x.p.nights);
+  if (ending && ending.p.nights < 7 && isMatch(k, 'tomari') && !plans.some((x) => x.i === 0) && state.who){
+    under += '<button type="button" class="make" data-act="extend" data-id="' + ending.id + '" id="ex-' + k + '">' + MOON +
+      '<span>この夜もふたりとも泊まれる</span><b>もう1泊する</b></button>';
+  }
   if (matched.length && !plans.length && state.who){
     under += '<button type="button" class="make" data-make="' + k + '" id="mk-' + k + '">' + HEART +
       '<span>' + matched.map((s) => SLOT_L[s]).join('・') + ' がふたりとも空いてる</span><b>この日にする</b></button>';
@@ -718,6 +736,29 @@ function toggleSlot(btn){
   render();
   queueAvail(key);
 }
+function gotoSticker(id){
+  const p = state.plans[id];
+  if (!p) return;
+  const mi = MONTHS.findIndex((m) => monthNum(m) === monthNum(parseKey(p.date)));
+  if (mi >= 0 && parseKey(p.date) >= TODAY){
+    state.month = mi; state.open = id; state.ask = null;
+    render();
+    const el = document.getElementById('st-' + id);
+    if (el){ el.scrollIntoView({behavior: REDUCE ? 'auto' : 'smooth', block: 'center'}); el.focus({preventScroll: true}); return; }
+  }
+  openSheet({id});
+}
+function extendStay(id){
+  const p = state.plans[id];
+  if (!p) return;
+  const next = Object.assign({}, p, {nights: Math.min(7, p.nights + 1), updatedAt: new Date().toISOString()});
+  state.plans[id] = next;
+  state.justStuck = id;
+  render();
+  setTimeout(() => { if (state.justStuck === id) state.justStuck = null; }, 700);
+  toast(next.nights + '泊にしたよ ♡');
+  writePlan(id, next);
+}
 function setFirm(id){
   const p = state.plans[id];
   if (!p) return;
@@ -801,7 +842,9 @@ function sheetMatchHint(){
   $('#stayLabel').innerHTML = '泊まる' + (isKey(date) && isMatch(date, 'tomari') ? HEART : '');
   if (!isKey(date)){ hint.textContent = ''; return; }
   const m = dayMatches(date);
-  hint.innerHTML = m.length ? 'ふたりとも空いてる：<b>' + m.map((s) => SLOT_L[s]).join('・') + '</b>（♡がついてるよ）' : 'この日はまだ空きが合ってないけど、貼っても大丈夫だよ';
+  const run = stayRun(date);
+  hint.innerHTML = (m.length ? 'ふたりとも空いてる：<b>' + m.map((s) => SLOT_L[s]).join('・') + '</b>（♡がついてるよ）' : 'この日はまだ空きが合ってないけど、貼っても大丈夫だよ') +
+    (run >= 2 ? '<br>ここから<b>' + run + '泊</b>続けてふたりとも泊まれるよ' : '');
 }
 function syncNights(){ $('#nightsRow').hidden = form.elements.stay.value !== '1'; }
 function openSheet(opts){
@@ -817,7 +860,7 @@ function openSheet(opts){
   const slots = p ? p.slots : matched.filter((s) => s !== 'tomari');
   document.querySelectorAll('#slotChips input').forEach((i) => { i.checked = slots.includes(i.value); });
   form.elements.stay.value = (p ? p.nights > 0 : matched.includes('tomari')) ? '1' : '0';
-  form.elements.nights.value = String(p && p.nights > 0 ? Math.min(3, p.nights) : 1);
+  form.elements.nights.value = String(p && p.nights > 0 ? Math.min(3, p.nights) : Math.max(1, Math.min(3, stayRun(date))));
   form.elements.firm.value = p && p.firm ? '1' : '0';
   $('#pErr').hidden = true;
   $('#sheetTitle').textContent = id ? '予定をなおす' : '予定のシールを貼る';
@@ -858,7 +901,15 @@ form.addEventListener('submit', (e) => {
 });
 $('#cancelBtn').addEventListener('click', () => sheet.close());
 sheet.addEventListener('click', (e) => { if (e.target === sheet) sheet.close(); });
-$('#pDate').addEventListener('change', sheetMatchHint);
+$('#pDate').addEventListener('change', () => {
+  const date = $('#pDate').value;
+  if (!state.editing && isKey(date) && isMatch(date, 'tomari')){
+    form.elements.stay.value = '1';
+    form.elements.nights.value = String(Math.max(1, Math.min(3, stayRun(date))));
+    syncNights();
+  }
+  sheetMatchHint();
+});
 form.addEventListener('change', (e) => { if (e.target.name === 'stay') syncNights(); $('#pErr').hidden = true; });
 $('#quick').addEventListener('click', (e) => {
   const b = e.target.closest('[data-q]');
@@ -953,6 +1004,8 @@ $('#weeks').addEventListener('click', (e) => {
   const id = b.dataset.id;
   switch (b.dataset.act){
     case 'toggle': state.open = (state.open === id || state.ask === id) ? null : id; state.ask = null; render(); break;
+    case 'goto': gotoSticker(id); break;
+    case 'extend': extendStay(id); break;
     case 'firm': setFirm(id); break;
     case 'edit': state.open = null; render(); openSheet({id}); break;
     case 'ask': state.ask = id; state.open = null; render(); { const f = document.getElementById('sa-' + id + '-work'); if (f) f.focus(); } break;

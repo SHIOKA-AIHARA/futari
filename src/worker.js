@@ -413,6 +413,7 @@ export class Pair extends DurableObject {
     if (restore) title = `${NAME[who]}がシールをもどしたよ`;
     else if (!prev) title = `${NAME[who]}がシールを貼ったよ ♡`;
     else if (prev.firm !== p.firm && samePlan(prev, p)) title = p.firm ? `${NAME[who]}が「決定」にしたよ` : `${NAME[who]}が「仮」にもどしたよ`;
+    else if (prev.date === p.date && prev.title === p.title && p.nights > prev.nights) title = `${NAME[who]}がお泊まりを${p.nights}泊にしたよ ♡`;
     else title = `${NAME[who]}が予定をなおしたよ`;
     await this.safeNotify(OTHER[who], { title, body: planLine(p), tag: 'plan-' + id });
     return { ok: true, plan: p };
