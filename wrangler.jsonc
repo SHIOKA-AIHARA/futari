@@ -3,8 +3,9 @@
   "name": "futari",
   "main": "src/worker.js",
   "compatibility_date": "2025-09-01",
-  // futari.<アカウント>.workers.dev で公開する
-  "workers_dev": true,
+  // 公開URL（futari.<アカウント>.workers.dev）はオフ。また使うときは true に戻す
+  "workers_dev": false,
+  "preview_urls": false,
   "assets": {
     "directory": "./public",
     "binding": "ASSETS",
@@ -22,7 +23,8 @@
     "PAUSED": "true",
     // ふたりの専用リンクの合言葉（ハッシュだけを置いています）
     "KEY_HASH_SHIOKA": "00c296a4bb73a81f5a308cbc53c91c2ed8ae30960b8d8b1aabed29ab82ea5d4a",
-    "KEY_HASH_YUTO": "98967d7b6d18ae52b8ebbbdd8b3bb9bb5f860d6ac2ae63659f8cbb4ac2878c7e"
+    // ゆうとの専用リンクは使えなくしてある（空のあいだは入れない・通知も送らない）
+    "KEY_HASH_YUTO": ""
   },
   "observability": { "enabled": true }
 }

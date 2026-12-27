@@ -196,6 +196,8 @@ async function manifest(url, env) {
 }
 
 const pairOf = (env) => env.PAIR.get(env.PAIR.idFromName('shioka-yuto'));
+// 合言葉のハッシュが設定されているひとだけ使える（空にするとそのひとのリンクは使えない）
+const keyActive = (env, who) => /^[0-9a-f]{64}$/.test(String((env && env['KEY_HASH_' + who.toUpperCase()]) || ''));
 
 /* ---------- お休み中（wrangler.jsonc の PAUSED が "true" のとき） ---------- */
 // データは消さずに、画面・入力・通知を止める。アイコンとマニフェストだけはそのまま出す
@@ -489,6 +491,11 @@ export class Pair extends DurableObject {
   }
   async notify(who, msg) {
     const subs = await this.s.list({ prefix: 'sub:' + who + ':' });
+    if (!keyActive(this.env, who)) {
+      // リンクを止めたひとには送らず、通知先も消しておく
+      if (subs.size) await this.s.delete([...subs.keys()]);
+      return { sent: 0, devices: 0 };
+    }
     if (!subs.size) return { sent: 0, devices: 0 };
     const subject = (await this.s.get('origin')) || 'mailto:futari@example.com';
     let sent = 0;
