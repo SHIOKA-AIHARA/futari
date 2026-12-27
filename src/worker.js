@@ -197,10 +197,49 @@ async function manifest(url, env) {
 
 const pairOf = (env) => env.PAIR.get(env.PAIR.idFromName('shioka-yuto'));
 
+/* ---------- お休み中（wrangler.jsonc の PAUSED が "true" のとき） ---------- */
+// データは消さずに、画面・入力・通知を止める。アイコンとマニフェストだけはそのまま出す
+const isPaused = (env) => String((env && env.PAUSED) || '').toLowerCase() === 'true';
+const KEEP_WHEN_PAUSED = new Set(['/sw.js', '/icon-192.png', '/icon-512.png', '/icon-maskable-512.png', '/apple-touch-icon.png']);
+const PAUSED_HTML = `<!doctype html>
+<html lang="ja"><head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Calendário</title>
+<meta name="theme-color" content="#FFF7F9" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#1F161D" media="(prefers-color-scheme: dark)">
+<link rel="apple-touch-icon" href="/apple-touch-icon.png">
+<style>
+:root{ --paper:#FFF7F9; --card:#FFFFFF; --ink:#3A2630; --ink-soft:#86697A; --line:#EFD9E2; color-scheme:light }
+@media (prefers-color-scheme: dark){ :root{ --paper:#1F161D; --card:#2A1F28; --ink:#F7EAF0; --ink-soft:#BCA2B0; --line:#45343F; color-scheme:dark } }
+html,body{ height:100% }
+body{ margin:0; display:grid; place-items:center; background:var(--paper); color:var(--ink);
+  font:500 15px/1.7 "Hiragino Maru Gothic ProN","Hiragino Sans","Noto Sans JP",sans-serif;
+  padding:calc(24px + env(safe-area-inset-top,0px)) 20px calc(24px + env(safe-area-inset-bottom,0px)); box-sizing:border-box }
+main{ max-width:340px; text-align:center; display:flex; flex-direction:column; align-items:center; gap:14px;
+  background:var(--card); border:1.5px solid var(--line); border-radius:24px; padding:28px 24px }
+img{ width:72px; height:72px; border-radius:18px }
+h1{ margin:0; font-size:20px; line-height:1.4 }
+p{ margin:0; color:var(--ink-soft); font-size:14px }
+</style>
+</head><body>
+<main>
+  <img src="/icon-192.png" alt="">
+  <h1>いまはお休み中です</h1>
+  <p>予定やメモはそのまま残っています。また使えるようになったら、このアイコンからいつも通り開けます。</p>
+</main>
+</body></html>`;
+const pausedPage = () => new Response(PAUSED_HTML, { headers: { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store' } });
+
 export default {
   async fetch(request, env) {
     const url = new URL(request.url);
     if (url.pathname === '/manifest.webmanifest') return manifest(url, env);
+    if (isPaused(env)) {
+      if (url.pathname.startsWith('/api/')) return json({ error: 'paused', paused: true }, 503);
+      if (KEEP_WHEN_PAUSED.has(url.pathname)) return env.ASSETS.fetch(request);
+      return pausedPage();
+    }
     if (url.pathname.startsWith('/api/')) {
       const who = await whoFor(request.headers.get('x-key') || url.searchParams.get('k'), env);
       if (!who) return json({ error: 'unauthorized' }, 401);
@@ -212,6 +251,7 @@ export default {
     return env.ASSETS.fetch(request);
   },
   async scheduled(event, env, ctx) {
+    if (isPaused(env)) return;
     ctx.waitUntil(pairOf(env).daily());
   },
 };
@@ -359,6 +399,10 @@ export class Pair extends DurableObject {
     else await this.s.setAlarm(next);
   }
   async alarm() {
+    if (isPaused(this.env)) {
+      for (const w of WHO) await this.s.delete('pendAvail:' + w);
+      return;
+    }
     const now = Date.now();
     for (const w of WHO) {
       const pa = await this.s.get('pendAvail:' + w);

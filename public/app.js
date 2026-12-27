@@ -485,6 +485,11 @@ async function api(method, path, body){
   let r;
   try { r = await fetch(path, opts); } catch (e) { throw {code: 'network'}; }
   if (r.status === 401){ logout(true); throw {code: 'unauthorized'}; }
+  if (r.status === 503){
+    let b = null;
+    try { b = await r.clone().json(); } catch (e) {}
+    if (b && b.paused){ location.replace('/paused'); throw {code: 'paused'}; }
+  }
   if (!r.ok) throw {code: 'http', status: r.status};
   return r.json();
 }
@@ -495,7 +500,7 @@ function retry1(fn){
   });
 }
 function writeError(e){
-  if (e && e.code === 'unauthorized') return;
+  if (e && (e.code === 'unauthorized' || e.code === 'paused')) return;
   toast(e && e.code === 'network' ? '保存できなかったよ。電波を確認してね' : 'うまく保存できなかったよ。もう一度ためしてね');
   refresh();
 }
